@@ -1,0 +1,15 @@
+# Private keys — NEVER commit these
+tls/*-key.pem
+tls/key.pem
+
+# Swarm unlock key
+secrets/swarm-unlock-key.txt
+
+# Terraform state (contains sensitive resource IDs)
+terraform/terraform.tfstate
+terraform/terraform.tfstate.backup
+terraform/.terraform/
+terraform/.terraform.lock.hcl
+
+# macOS
+.DS_Store

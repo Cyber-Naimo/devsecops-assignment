@@ -1,0 +1,79 @@
+---
+- name: Register services with Consul
+  hosts: manager
+  gather_facts: no
+  vars:
+    consul_url: "https://10.245.0.11:8501"
+    consul_ca_cert: "../tls/ca.pem"
+
+  tasks:
+    - name: Wait for Consul to be ready
+      uri:
+        url: "{{ consul_url }}/v1/status/leader"
+        method: GET
+        status_code: 200
+        ca_path: "{{ consul_ca_cert }}"
+      register: consul_health
+      retries: 10
+      delay: 5
+      until: consul_health.status == 200
+
+    - name: Register nginx service
+      uri:
+        url: "{{ consul_url }}/v1/agent/service/register"
+        method: PUT
+        body_format: json
+        ca_path: "{{ consul_ca_cert }}"
+        body:
+          Name: nginx
+          ID: nginx-1
+          Address: nginx
+          Port: 80
+          Tags:
+            - web
+            - frontend
+        status_code: 200
+
+    - name: Register redis service
+      uri:
+        url: "{{ consul_url }}/v1/agent/service/register"
+        method: PUT
+        body_format: json
+        ca_path: "{{ consul_ca_cert }}"
+        body:
+          Name: redis
+          ID: redis-1
+          Address: redis
+          Port: 6379
+          Tags:
+            - cache
+            - database
+        status_code: 200
+
+    - name: Register backend service
+      uri:
+        url: "{{ consul_url }}/v1/agent/service/register"
+        method: PUT
+        body_format: json
+        ca_path: "{{ consul_ca_cert }}"
+        body:
+          Name: backend
+          ID: backend-1
+          Address: backend
+          Port: 80
+          Tags:
+            - api
+            - backend
+        status_code: 200
+
+    - name: Verify all services registered
+      uri:
+        url: "{{ consul_url }}/v1/catalog/services"
+        method: GET
+        status_code: 200
+        ca_path: "{{ consul_ca_cert }}"
+      register: services
+
+    - name: Show registered services
+      debug:
+        msg: "Registered services: {{ services.json.keys() | list }}"

@@ -1,0 +1,132 @@
+---
+- name: Configure Docker hosts
+  hosts: all
+  become: yes
+  vars:
+    docker_tls_dir: /etc/docker/certs
+    manager_ip: "10.245.0.11"
+
+  tasks:
+    - name: Install required packages
+      dnf:
+        name:
+          - firewalld
+          - python3-firewall
+        state: present
+
+    - name: Ensure firewalld running
+      systemd:
+        name: firewalld
+        state: started
+        enabled: yes
+
+    - name: Open Swarm node discovery ports
+      firewalld:
+        port: "{{ item }}"
+        permanent: yes
+        state: enabled
+        immediate: yes
+      loop:
+        - 7946/tcp
+        - 7946/udp
+        - 4789/udp
+        - 2376/tcp
+
+    - name: Open Swarm manager port (manager only)
+      firewalld:
+        port: "{{ item }}"
+        permanent: yes
+        state: enabled
+        immediate: yes
+      loop:
+        - 2377/tcp
+        - 8501/tcp
+        - 8600/udp
+      when: inventory_hostname in groups['manager']
+
+    - name: Add admin-dnf to docker group
+      user:
+        name: admin-dnf
+        groups: docker
+        append: yes
+
+    - name: Create Docker TLS directory
+      file:
+        path: "{{ docker_tls_dir }}"
+        state: directory
+        mode: '0755'
+        owner: root
+        group: root
+
+    - name: Copy CA certificate
+      copy:
+        src: ../tls/ca.pem
+        dest: "{{ docker_tls_dir }}/ca.pem"
+        mode: '0444'
+        owner: root
+        group: root
+      when: inventory_hostname in groups['manager']
+
+    - name: Copy server certificate
+      copy:
+        src: ../tls/server-cert.pem
+        dest: "{{ docker_tls_dir }}/server-cert.pem"
+        mode: '0444'
+        owner: root
+        group: root
+      when: inventory_hostname in groups['manager']
+
+    - name: Copy server key
+      copy:
+        src: ../tls/server-key.pem
+        dest: "{{ docker_tls_dir }}/server-key.pem"
+        mode: '0400'
+        owner: root
+        group: root
+      when: inventory_hostname in groups['manager']
+
+    - name: Configure Docker daemon with TLS
+      copy:
+        dest: /etc/docker/daemon.json
+        mode: '0644'
+        content: |
+          {
+            "tls": true,
+            "tlsverify": true,
+            "tlscacert": "{{ docker_tls_dir }}/ca.pem",
+            "tlscert": "{{ docker_tls_dir }}/server-cert.pem",
+            "tlskey": "{{ docker_tls_dir }}/server-key.pem",
+            "hosts": ["unix:///var/run/docker.sock", "tcp://0.0.0.0:2376"]
+          }
+      when: inventory_hostname in groups['manager']
+
+    - name: Create Docker systemd override directory
+      file:
+        path: /etc/systemd/system/docker.service.d
+        state: directory
+        mode: '0755'
+      when: inventory_hostname in groups['manager']
+
+    - name: Create Docker systemd override (remove -H from ExecStart)
+      copy:
+        dest: /etc/systemd/system/docker.service.d/override.conf
+        content: |
+          [Service]
+          ExecStart=
+          ExecStart=/usr/bin/dockerd
+      when: inventory_hostname in groups['manager']
+      notify: Restart Docker
+
+    - name: Ensure Docker started
+      systemd:
+        name: docker
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+  handlers:
+    - name: Restart Docker
+      systemd:
+        name: docker
+        state: restarted
+        daemon_reload: yes

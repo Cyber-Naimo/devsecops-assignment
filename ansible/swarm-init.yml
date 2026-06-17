@@ -1,0 +1,62 @@
+---
+- name: Initialize Docker Swarm on manager
+  hosts: manager
+  become: yes
+  vars:
+    manager_ip: "10.245.0.11"
+
+  tasks:
+    - name: Check if node is already in swarm
+      command: docker info --format '{{ "{{" }}.Swarm.LocalNodeState{{ "}}" }}'
+      register: swarm_state
+      changed_when: false
+
+    - name: Init swarm
+      command: "docker swarm init --advertise-addr {{ manager_ip }}"
+      when: swarm_state.stdout != 'active'
+      register: swarm_init
+
+    - name: Get worker join token
+      command: docker swarm join-token worker -q
+      register: worker_token
+      changed_when: false
+
+    - name: Set worker token fact
+      set_fact:
+        swarm_worker_token: "{{ worker_token.stdout }}"
+
+- name: Join worker to swarm
+  hosts: worker
+  become: yes
+  vars:
+    manager_ip: "10.245.0.11"
+
+  tasks:
+    - name: Check worker swarm state
+      command: docker info --format '{{ "{{" }}.Swarm.LocalNodeState{{ "}}" }}'
+      register: worker_swarm_state
+      changed_when: false
+
+    - name: Join swarm as worker
+      command: "docker swarm join --token {{ hostvars['10.245.0.11']['swarm_worker_token'] }} {{ manager_ip }}:2377"
+      when: worker_swarm_state.stdout != 'active'
+
+- name: Create overlay network
+  hosts: manager
+  become: yes
+
+  tasks:
+    - name: Create app-network overlay
+      command: docker network create --driver overlay --attachable app-network
+      register: network_create
+      failed_when: network_create.rc != 0 and 'already exists' not in network_create.stderr
+      changed_when: network_create.rc == 0
+
+    - name: Verify swarm nodes
+      command: docker node ls
+      register: nodes
+      changed_when: false
+
+    - name: Show nodes
+      debug:
+        msg: "{{ nodes.stdout_lines }}"
